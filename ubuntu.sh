@@ -159,8 +159,13 @@ install_powerlevel10k()
     installed+="Powerlevel10k\n"
 }
 
+# extension_installed <uuid>
+extension_installed()
+{
+    [[ -d "$HOME/.local/share/gnome-shell/extensions/${1}" ]]
+}
+
 # install_extension <uuid> <name> <url>
-# Returns 1 if the extension was not installed by this call.
 install_extension()
 {
     local uuid="${1}"
@@ -168,19 +173,21 @@ install_extension()
     local url="${3}"
     local result
 
-    if [[ -d "$HOME/.local/share/gnome-shell/extensions/${uuid}" ]]
+    if extension_installed "${uuid}"
     then
         echo "Skipping ${name} -- already installed."
         not_installed+="Gnome Extension -- ${name}\n"
-        return 1
+        return
     fi
 
     echo "Installing Gnome Extension -- ${name} ${url}"
     # Gnome asks the user for confirmation, so allow plenty of time to answer.
+    # Call the shell directly: the org.gnome.Shell.Extensions service exits after 2 idle seconds, even
+    # while waiting for the user, and the call fails with "Message recipient disconnected".
     result="$(gdbus call --session \
                 --timeout 300 \
-                --dest org.gnome.Shell.Extensions \
-                --object-path /org/gnome/Shell/Extensions \
+                --dest org.gnome.Shell \
+                --object-path /org/gnome/Shell \
                 --method org.gnome.Shell.Extensions.InstallRemoteExtension \
                 "${uuid}" 2>&1)" || true
 
@@ -188,13 +195,16 @@ install_extension()
     then
         echo "WARNING: ${name} was not installed: ${result}" >&2
         failed+="Gnome Extension -- ${name}\n"
-        return 1
+        return
     fi
     installed+="Gnome Extension -- ${name}\n"
 }
 
 install_gnome_extensions()
 {
+    local uuid
+    local burn_my_windows_profile="$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
+
     sudo apt-get install -y -q \
             gnome-tweaks \
             gnome-shell-extensions \
@@ -204,7 +214,10 @@ install_gnome_extensions()
             gir1.2-clutter-1.0 \
             gnome-system-monitor
 
-    if install_extension "dash-to-panel@jderose9.github.com" "Dash to Panel" "https://extensions.gnome.org/extension/1160/dash-to-panel/"
+    # Settings are only applied if missing, so that a rerun completes them without undoing later changes.
+    uuid="dash-to-panel@jderose9.github.com"
+    install_extension "${uuid}" "Dash to Panel" "https://extensions.gnome.org/extension/1160/dash-to-panel/"
+    if extension_installed "${uuid}" && [[ -z "$(dconf read /org/gnome/shell/extensions/dash-to-panel/trans-panel-opacity)" ]]
     then
         dconf write /org/gnome/shell/extensions/dash-to-panel/trans-use-custom-opacity true
         dconf write /org/gnome/shell/extensions/dash-to-panel/trans-panel-opacity 0.4
@@ -212,12 +225,14 @@ install_gnome_extensions()
         dconf write /org/gnome/shell/extensions/dash-to-panel/trans-use-dynamic-opacity false
     fi
 
-    install_extension "system-monitor-next@paradoxxx.zero.gmail.com" "system-monitor-next" "https://extensions.gnome.org/extension/3010/system-monitor-next/" || true
-    install_extension "drive-menu@gnome-shell-extensions.gcampax.github.com" "Removable Drive Menu" "https://extensions.gnome.org/extension/7/removable-drive-menu/" || true
+    install_extension "system-monitor-next@paradoxxx.zero.gmail.com" "system-monitor-next" "https://extensions.gnome.org/extension/3010/system-monitor-next/"
+    install_extension "drive-menu@gnome-shell-extensions.gcampax.github.com" "Removable Drive Menu" "https://extensions.gnome.org/extension/7/removable-drive-menu/"
 
-    if install_extension "burn-my-windows@schneegans.github.com" "Burn My Windows" "https://extensions.gnome.org/extension/4679/burn-my-windows/"
+    uuid="burn-my-windows@schneegans.github.com"
+    install_extension "${uuid}" "Burn My Windows" "https://extensions.gnome.org/extension/4679/burn-my-windows/"
+    if extension_installed "${uuid}" && [[ ! -f "${burn_my_windows_profile}" ]]
     then
-        mkdir -p "$HOME/.config/burn-my-windows/profiles"
+        mkdir -p "$(dirname "${burn_my_windows_profile}")"
         {
             echo "[burn-my-windows-profile]"
             echo "fire-enable-effect=false"
@@ -226,12 +241,12 @@ install_gnome_extensions()
             echo "tv-enable-effect=true"
             echo "tv-glitch-enable-effect=true"
             echo "tv-glitch-animation-time=400"
-        } > "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
+        } > "${burn_my_windows_profile}"
     fi
 
-    install_extension "arcmenu@arcmenu.com" "ArcMenu" "https://extensions.gnome.org/extension/3628/arcmenu/" || true
-    install_extension "no-overview@fthx" "No overview at start-up" "https://extensions.gnome.org/extension/4099/no-overview/" || true
-    install_extension "CoverflowAltTab@palatis.blogspot.com" "Coverflow Alt-Tab" "https://extensions.gnome.org/extension/97/coverflow-alt-tab/" || true
+    install_extension "arcmenu@arcmenu.com" "ArcMenu" "https://extensions.gnome.org/extension/3628/arcmenu/"
+    install_extension "no-overview@fthx" "No overview at start-up" "https://extensions.gnome.org/extension/4099/no-overview/"
+    install_extension "CoverflowAltTab@palatis.blogspot.com" "Coverflow Alt-Tab" "https://extensions.gnome.org/extension/97/coverflow-alt-tab/"
 }
 
 # Used by Powerlevel10k and Ghostty
