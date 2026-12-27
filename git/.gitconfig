@@ -2,11 +2,11 @@
 [alias]
 	st = status --short
 [diff]
-	tool = bc3
-	guitool = bc3
+	tool = vscode
+	guitool = vscode
 [merge]
-	tool = bc3
-	guitool = bc3
+	tool = vscode
+	guitool = vscode
 [core]
 	preloadindex = true
 	fscache = true
@@ -21,15 +21,18 @@
 	prune = false
 [rebase]
 	autoStash = false
-[difftool "bc3"]
+[difftool "vscode"]
+	cmd = code --wait --diff \"$LOCAL\" \"$REMOTE\"
 	trustExitCode = true
+[mergetool "vscode"]
+	cmd = code --wait --merge \"$REMOTE\" \"$LOCAL\" \"$BASE\" \"$MERGED\"
 [filter "lfs"]
 	clean = git-lfs clean -- %f
 	smudge = git-lfs smudge -- %f
 	process = git-lfs filter-process
 	required = true
 
-[includeIf "gitdir:~/repo/"]
-	path = .gitconfig-repo
+[includeIf "gitdir:~/repos/"]
+	path = .gitconfig-repos
 [includeIf "gitdir:~/personal/"]
 	path = .gitconfig-personal

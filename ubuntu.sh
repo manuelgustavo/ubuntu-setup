@@ -2,8 +2,49 @@
 #set -x
 set -euo pipefail
 
+# Set UBUNTU_SETUP_BRANCH to download the files from another branch, e.g. to test it before merging.
+REPO_URL="https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/${UBUNTU_SETUP_BRANCH:-main}"
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
 installed=""
 not_installed=""
+failed=""
+
+# download <url> <destination>
+# The destination is only replaced once the download succeeds. If it exists and differs, it's backed up.
+download()
+{
+    local url="${1}"
+    local destination="${2}"
+    local temp_file="${TMP_DIR}/download"
+
+    if ! wget --no-cache -nv -O "${temp_file}" "${url}"
+    then
+        echo "ERROR: cannot download ${url}" >&2
+        return 1
+    fi
+
+    mkdir -p "$(dirname "${destination}")"
+    if [[ -f "${destination}" ]] && ! cmp -s "${temp_file}" "${destination}"
+    then
+        local backup
+        backup="${destination}.bak.$(date +%Y%m%d%H%M%S)"
+        echo "Backing up ${destination} to ${backup}"
+        cp -p "${destination}" "${backup}"
+    fi
+    cp "${temp_file}" "${destination}"
+}
+
+# clone_if_missing <url> <destination>
+clone_if_missing()
+{
+    if [[ ! -d "${2}" ]]
+    then
+        git clone --quiet --depth 1 "${1}" "${2}"
+    fi
+}
 
 install_brave()
 {
@@ -12,12 +53,11 @@ install_brave()
         echo "Skipping Brave -- already installed."
         not_installed+="Brave\n"
     else
-        echo Installing Brave
-        sudo apt install curl
+        echo "Installing Brave"
         sudo curl -fsSLo /usr/share/keyrings/brave-browser-archive-keyring.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
         sudo curl -fsSLo /etc/apt/sources.list.d/brave-browser-release.sources https://brave-browser-apt-release.s3.brave.com/brave-browser.sources
-        sudo apt update -y -q
-        sudo apt install -y -q brave-browser 
+        sudo apt-get update -q
+        sudo apt-get install -y -q brave-browser
         installed+="Brave\n"
     fi
 }
@@ -25,62 +65,132 @@ install_brave()
 set_dark_theme()
 {
     echo "Setting up theme to Yaru-dark"
-    declare release
-    release="$(lsb_release -r | awk -F '\t' '{print $2}')"
-    if [[ "${release}" = "20.04" ]]
-    then
-        gsettings set org.gnome.desktop.interface gtk-theme 'Yaru-dark'
-    elif [[ "${release}" = "22.04" ]] || [[ "${release}" = "24.04" ]] || [[ "${release}" = "26.04" ]]
-    then
-        gsettings set org.gnome.desktop.interface gtk-theme Yaru-dark # Legacy apps, can specify an accent such as Yaru-olive-dark
-        gsettings set org.gnome.desktop.interface color-scheme prefer-dark # new apps
-        installed+="Dark Theme\n"
-    else
-        echo "Cannot setup theme for Ubuntu ${release}!"
-        not_installed+="Dark Theme\n"
-    fi
+    local release
+    release="$(lsb_release -rs)"
+    case "${release}" in
+        20.04)
+            gsettings set org.gnome.desktop.interface gtk-theme 'Yaru-dark'
+            installed+="Dark Theme\n"
+            ;;
+        22.04|24.04|26.04)
+            gsettings set org.gnome.desktop.interface gtk-theme 'Yaru-dark' # Legacy apps, can specify an accent such as Yaru-olive-dark
+            gsettings set org.gnome.desktop.interface color-scheme 'prefer-dark' # new apps
+            installed+="Dark Theme\n"
+            ;;
+        *)
+            echo "Cannot setup theme for Ubuntu ${release}!"
+            not_installed+="Dark Theme\n"
+            ;;
+    esac
 }
 
 install_oh_my_zsh()
 {
-    if [[ ! -d "$HOME/.oh-my-zsh" ]]
+    local zsh_dir="$HOME/.oh-my-zsh"
+    local plugins_dir="${ZSH_CUSTOM:-${zsh_dir}/custom}/plugins"
+    local fresh_install=false
+
+    sudo apt-get install -y -q zsh locales
+
+    if [[ ! -f "${zsh_dir}/oh-my-zsh.sh" ]]
     then
-    {
+        fresh_install=true
+    fi
+
+    # Before oh-my-zsh itself, so that an interrupted run is picked up by the next one.
+    if [[ ! -f "$HOME/.extrc" ]]
+    then
+        download "${REPO_URL}/zsh/.extrc" "$HOME/.extrc"
+    fi
+    if [[ "${fresh_install}" = true ]] || [[ ! -f "$HOME/.zshrc" ]]
+    then
+        download "${REPO_URL}/zsh/.zshrc" "$HOME/.zshrc"
+    fi
+
+    if [[ "${fresh_install}" = true ]]
+    then
         echo "Installing oh-my-zsh"
-        wget --no-cache -O "$HOME/.zshrc" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/.zshrc"
-        sudo apt-get install -y -q zsh locales
-        # chsh -s "$(which zsh)"
-        #sudo apt-get install -y -q zsh-autosuggestions zsh-syntax-highlighting
-        # install oh-my-zsh
-        rm -fr "$HOME/.oh-my-zsh"
-        sh -c "$(wget --no-cache -O- https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh) --unattended --skip-chsh --keep-zshrc"
-        git clone --quiet --depth 1 https://github.com/zsh-users/zsh-syntax-highlighting.git ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-syntax-highlighting
-        git clone --quiet --depth 1 https://github.com/zsh-users/zsh-autosuggestions ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/zsh-autosuggestions
-        git clone --quiet --depth 1 https://github.com/paulirish/git-open.git ${ZSH_CUSTOM:-~/.oh-my-zsh/custom}/plugins/git-open
-        
-        # Change the default shell
-        sudo sed -i -E "s/($USER.*)(bash)/\1zsh/" /etc/passwd
-        sudo update-passwd
-
-        wget --no-cache -O "$HOME/.extrc" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/extrc"
-
+        if [[ -d "${zsh_dir}" ]]
+        then
+            # Incomplete installation: the oh-my-zsh installer refuses to run if the directory exists.
+            mv "${zsh_dir}" "${zsh_dir}.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        download "https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh" "${TMP_DIR}/install-oh-my-zsh.sh"
+        ZSH="${zsh_dir}" sh "${TMP_DIR}/install-oh-my-zsh.sh" --unattended --skip-chsh --keep-zshrc
         installed+="oh-my-zsh\n"
-    }
     else
-    {
-        echo "If you want to install oh-my-zsh, delete the ~/.oh-my-zsh directory"
+        echo "If you want to reinstall oh-my-zsh, delete the ~/.oh-my-zsh directory"
         not_installed+="oh-my-zsh\n"
-    }
+    fi
+
+    clone_if_missing https://github.com/zsh-users/zsh-syntax-highlighting.git "${plugins_dir}/zsh-syntax-highlighting"
+    clone_if_missing https://github.com/zsh-users/zsh-autosuggestions.git "${plugins_dir}/zsh-autosuggestions"
+    clone_if_missing https://github.com/paulirish/git-open.git "${plugins_dir}/git-open"
+
+    # Change the default shell
+    local user_name
+    local current_shell
+    user_name="$(id -un)"
+    current_shell="$(getent passwd "${user_name}" | cut -d: -f7)"
+    if [[ "${current_shell}" != */zsh ]]
+    then
+        sudo usermod -s "$(command -v zsh)" "${user_name}"
     fi
 }
 
+# Needs to run after install_oh_my_zsh
+install_powerlevel10k()
+{
+    local theme_dir="${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/themes/powerlevel10k"
+
+    if [[ -d "${theme_dir}" ]] && [[ -f "$HOME/.p10k.zsh" ]]
+    then
+        echo "Skipping Powerlevel10k -- already installed."
+        not_installed+="Powerlevel10k\n"
+        return
+    fi
+
+    echo "Installing Powerlevel10k"
+    clone_if_missing https://github.com/romkatv/powerlevel10k.git "${theme_dir}"
+    if [[ ! -f "$HOME/.p10k.zsh" ]]
+    then
+        download "${REPO_URL}/zsh/.p10k.zsh" "$HOME/.p10k.zsh"
+    fi
+    installed+="Powerlevel10k\n"
+}
+
+# install_extension <uuid> <name> <url>
+# Returns 1 if the extension was not installed by this call.
 install_extension()
 {
-    gdbus call --session \
+    local uuid="${1}"
+    local name="${2}"
+    local url="${3}"
+    local result
+
+    if [[ -d "$HOME/.local/share/gnome-shell/extensions/${uuid}" ]]
+    then
+        echo "Skipping ${name} -- already installed."
+        not_installed+="Gnome Extension -- ${name}\n"
+        return 1
+    fi
+
+    echo "Installing Gnome Extension -- ${name} ${url}"
+    # Gnome asks the user for confirmation, so allow plenty of time to answer.
+    result="$(gdbus call --session \
+                --timeout 300 \
                 --dest org.gnome.Shell.Extensions \
                 --object-path /org/gnome/Shell/Extensions \
                 --method org.gnome.Shell.Extensions.InstallRemoteExtension \
-                "${1}" 2>/dev/null || true
+                "${uuid}" 2>&1)" || true
+
+    if [[ "${result}" != *"'successful'"* ]]
+    then
+        echo "WARNING: ${name} was not installed: ${result}" >&2
+        failed+="Gnome Extension -- ${name}\n"
+        return 1
+    fi
+    installed+="Gnome Extension -- ${name}\n"
 }
 
 install_gnome_extensions()
@@ -94,247 +204,173 @@ install_gnome_extensions()
             gir1.2-clutter-1.0 \
             gnome-system-monitor
 
-    declare gnome_extension
-
-    gnome_extension="dash-to-panel@jderose9.github.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
+    if install_extension "dash-to-panel@jderose9.github.com" "Dash to Panel" "https://extensions.gnome.org/extension/1160/dash-to-panel/"
     then
-    {
-        echo "Installing Gnome Extension -- Dash to Panel https://extensions.gnome.org/extension/1160/dash-to-panel/"
-        install_extension "${gnome_extension}"
         dconf write /org/gnome/shell/extensions/dash-to-panel/trans-use-custom-opacity true
         dconf write /org/gnome/shell/extensions/dash-to-panel/trans-panel-opacity 0.4
-        installed+="Gnome Extension -- Dash to Panel\n"
-    }
-    else
-    {
-        echo "Skipping Dash to Panel -- already installed."
-        not_installed+="Gnome Extension -- Dash to Panel\n"
-    }
+        dconf write /org/gnome/shell/extensions/dash-to-panel/trans-use-custom-bg false
+        dconf write /org/gnome/shell/extensions/dash-to-panel/trans-use-dynamic-opacity false
     fi
 
-    gnome_extension="system-monitor-next@paradoxxx.zero.gmail.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
-    then
-    {
-        echo "Installing Gnome Extension -- system-monitor-next https://extensions.gnome.org/extension/3010/system-monitor-next/"
-        install_extension "${gnome_extension}"
-        installed+="Gnome Extension -- system-monitor-next\n"
-    }
-    else
-    {
-        echo "Skipping system-monitor-next -- already installed."
-        not_installed+="Gnome Extension -- system-monitor-next\n"
-    }
-    fi
+    install_extension "system-monitor-next@paradoxxx.zero.gmail.com" "system-monitor-next" "https://extensions.gnome.org/extension/3010/system-monitor-next/" || true
+    install_extension "drive-menu@gnome-shell-extensions.gcampax.github.com" "Removable Drive Menu" "https://extensions.gnome.org/extension/7/removable-drive-menu/" || true
 
-    gnome_extension="drive-menu@gnome-shell-extensions.gcampax.github.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
+    if install_extension "burn-my-windows@schneegans.github.com" "Burn My Windows" "https://extensions.gnome.org/extension/4679/burn-my-windows/"
     then
-    {
-        echo "Installing Gnome Extension -- Removable Drive Menu https://extensions.gnome.org/extension/7/removable-drive-menu/"
-        install_extension "${gnome_extension}"
-        installed+="Gnome Extension -- Removable Drive Menu\n"
-    }
-    else
-    {
-        echo "Skipping Removable Drive Menu -- already installed."
-        not_installed+="Gnome Extension -- Removable Drive Menu\n"
-    }
-    fi
-
-    gnome_extension="burn-my-windows@schneegans.github.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
-    then
-    {
-        echo "Installing Gnome Extension -- Burn My Windows https://extensions.gnome.org/extension/4679/burn-my-windows/"
-        install_extension "${gnome_extension}"
         mkdir -p "$HOME/.config/burn-my-windows/profiles"
-        echo "[burn-my-windows-profile]" > "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "fire-enable-effect=false" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "glitch-enable-effect=true" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "glitch-animation-time=400" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "tv-enable-effect=true" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "tv-glitch-enable-effect=true" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        echo "tv-glitch-animation-time=400" >> "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
-        installed+="Gnome Extension -- Burn My Windows\n"
-    }
-    else
-    {
-        echo "Skipping Burn My Windows -- already installed."
-        not_installed+="Gnome Extension -- Burn My Windows\n"
-    }
+        {
+            echo "[burn-my-windows-profile]"
+            echo "fire-enable-effect=false"
+            echo "glitch-enable-effect=true"
+            echo "glitch-animation-time=400"
+            echo "tv-enable-effect=true"
+            echo "tv-glitch-enable-effect=true"
+            echo "tv-glitch-animation-time=400"
+        } > "$HOME/.config/burn-my-windows/profiles/1758807011312850.conf"
     fi
 
-    gnome_extension="arcmenu@arcmenu.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
-    then
-    {
-        echo "Installing Gnome Extension -- ArcMenu https://extensions.gnome.org/extension/3628/arcmenu/"
-        install_extension "${gnome_extension}"
-        installed+="Gnome Extension -- ArcMenu\n"
-    }
-    else
-    {
-        echo "Skipping ArcMenu -- already installed."
-        not_installed+="Gnome Extension -- ArcMenu\n"
-    }
-    fi
-
-    gnome_extension="no-overview@fthx"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
-    then
-    {
-        echo "Installing Gnome Extension -- No overview at start-up https://extensions.gnome.org/extension/4099/no-overview/"
-        install_extension "${gnome_extension}"
-        installed+="Gnome Extension -- No overview at start-up\n"
-    }
-    else
-    {
-        echo "Skipping No overview at start-up -- already installed."
-        not_installed+="Gnome Extension -- No overview at start-up\n"
-    }
-    fi
-
-    gnome_extension="CoverflowAltTab@palatis.blogspot.com"
-    if [[ ! -d "$HOME/.local/share/gnome-shell/extensions/${gnome_extension}" ]]
-    then
-    {
-        echo "Installing Coverflow Alt-Tab -- No overview at start-up https://extensions.gnome.org/extension/4099/no-overview/"
-        install_extension "${gnome_extension}"
-        installed+="Gnome Extension -- Coverflow Alt-Tab\n"
-    }
-    else
-    {
-        echo "Skipping Coverflow Alt-Tab -- already installed."
-        not_installed+="Gnome Extension -- Coverflow Alt-Tab\n"
-    }
-    fi
+    install_extension "arcmenu@arcmenu.com" "ArcMenu" "https://extensions.gnome.org/extension/3628/arcmenu/" || true
+    install_extension "no-overview@fthx" "No overview at start-up" "https://extensions.gnome.org/extension/4099/no-overview/" || true
+    install_extension "CoverflowAltTab@palatis.blogspot.com" "Coverflow Alt-Tab" "https://extensions.gnome.org/extension/97/coverflow-alt-tab/" || true
 }
 
-install_tilix()
+# Used by Powerlevel10k and Ghostty
+install_fonts()
 {
-    local app_name="tilix"
-    if command -v "$app_name" &> /dev/null; then
-        echo "Skipping Tilix -- already installed."
-        not_installed+="Tilix\n"
+    local base_url="https://raw.githubusercontent.com/romkatv/powerlevel10k-media/master"
+    local fonts_dir="$HOME/.local/share/fonts"
+    local new_fonts=false
+    local font
+    local fonts=(
+        "MesloLGS NF Regular.ttf"
+        "MesloLGS NF Bold.ttf"
+        "MesloLGS NF Italic.ttf"
+        "MesloLGS NF Bold Italic.ttf"
+    )
+
+    for font in "${fonts[@]}"
+    do
+        if [[ ! -f "${fonts_dir}/${font}" ]]
+        then
+            download "${base_url}/${font// /%20}" "${fonts_dir}/${font}"
+            new_fonts=true
+        fi
+    done
+
+    if [[ "${new_fonts}" = true ]]
+    then
+        fc-cache -f "${fonts_dir}"
+        installed+="MesloLGS NF fonts\n"
     else
-        sudo apt-get -y -q install tilix
-        wget --no-cache -O- "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/tilix_rosipov-grey-ld.conf" | dconf load /com/gexperts/Tilix/
-        # dconf dump /com/gexperts/Tilix/ >[filename.conf]
-        # Install Powerline Droid Sans Mono Dotted.
-        mkdir -p "$HOME/.local/share/fonts"
-        wget --no-cache -O "$HOME/.local/share/fonts/Droid Sans Mono Dotted for Powerline.ttf" "https://raw.githubusercontent.com/powerline/fonts/master/DroidSansMonoDotted/Droid%20Sans%20Mono%20Dotted%20for%20Powerline.ttf"
-        fc-cache -f
-        sudo update-alternatives --set x-terminal-emulator /usr/bin/tilix.wrapper
-        
-        sudo ln -s /etc/profile.d/vte-2.91.sh /etc/profile.d/vte.sh || true
-        
-        { 
-            echo
-            echo 'if [ $TILIX_ID ] || [ $VTE_VERSION ]; then'
-            echo '    source /etc/profile.d/vte.sh'
-            echo 'fi'
-        } >> "$HOME/.zshrc"
-        installed+="Tilix\n"
+        echo "Skipping MesloLGS NF fonts -- already installed."
+        not_installed+="MesloLGS NF fonts\n"
     fi
 }
 
 install_ghostty()
 {
     local app_name="ghostty"
+    local config_dir="$HOME/.config/ghostty"
+
     if command -v "$app_name" &> /dev/null; then
         echo "Skipping Ghostty -- already installed."
         not_installed+="Ghostty\n"
+    elif ! apt-cache show ghostty &> /dev/null; then
+        echo "WARNING: Ghostty is not available for this Ubuntu release." >&2
+        failed+="Ghostty\n"
+        return
     else
-        sudo apt-get -y -q install ghostty
-        gsettings set org.gnome.desktop.default-applications.terminal exec 'ghostty'
-        
-        mkdir -p ~/.local/share/fonts
-        base_url="https://raw.githubusercontent.com/romkatv/powerlevel10k-media/master"
-        fonts=(
-        "MesloLGS NF Regular.ttf"
-        "MesloLGS NF Bold.ttf"
-        "MesloLGS NF Italic.ttf"
-        "MesloLGS NF Bold Italic.ttf"
-        )
-
-        for font in "${fonts[@]}"; do
-            encoded="${font// /%20}"
-            curl -fSL "${base_url}/${encoded}" -o "${HOME}/.local/share/fonts/${font}"
-        done
-
-        fc-cache -f ~/.local/share/fonts
+        echo "Installing Ghostty"
+        sudo apt-get install -y -q ghostty
         installed+="Ghostty\n"
+    fi
+
+    gsettings set org.gnome.desktop.default-applications.terminal exec 'ghostty'
+
+    # Existing files are kept, they may have been customised.
+    if [[ ! -f "${config_dir}/shaders/wisp-cursor.glsl" ]]
+    then
+        download "${REPO_URL}/ghostty/shaders/wisp-cursor.glsl" "${config_dir}/shaders/wisp-cursor.glsl"
+    fi
+    if [[ ! -f "${config_dir}/config" ]]
+    then
+        download "${REPO_URL}/ghostty/config" "${config_dir}/config"
     fi
 }
 
 install_vscode()
 {
     local app_name="code"
-    if command -v "$app_name" &> /dev/null; then
-        echo "Skipping VSCode -- already installed."
-        not_installed+="VScode + extensions\n"
-    else
-        echo "Installing VSCode"
-        declare temp="$(mktemp -d)"
-        cd "${temp}"
-        sudo apt-get install -y gpg
-        wget --no-cache -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > packages.microsoft.gpg
-        sudo install -o root -g root -m 644 packages.microsoft.gpg /etc/apt/trusted.gpg.d/
-        sudo sh -c 'echo "deb [arch=amd64,arm64,armhf signed-by=/etc/apt/trusted.gpg.d/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main" > /etc/apt/sources.list.d/vscode.list'
-        rm -f packages.microsoft.gpg
-        cd -
-        rm -fr "${temp}"
-        sudo apt-get install -y apt-transport-https
-        sudo apt-get update
-        sudo apt-get install code
-        echo "Installing VSCode extensions..."
-        sh -c "$(wget --no-cache -O- https://raw.githubusercontent.com/manuelgustavo/vscode-extensions/main/vscode-extensions.sh)"
-        installed+="VScode + extensions\n"
-    fi
-}
+    local fresh_install=false
 
-install_powerlevel10k()
-{
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
-    wget --no-cache -O "$HOME/.p10k.zsh" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/p10k.zsh"
+    if ! command -v "$app_name" &> /dev/null; then
+        fresh_install=true
+        echo "Installing VSCode"
+        sudo apt-get install -y -q gpg apt-transport-https
+        wget --no-cache -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > "${TMP_DIR}/microsoft.gpg"
+        # Same key location as the "code" package, which takes over the repository configuration once installed.
+        sudo install -o root -g root -m 644 "${TMP_DIR}/microsoft.gpg" /usr/share/keyrings/microsoft.gpg
+        echo "deb [arch=amd64,arm64,armhf signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/code stable main" \
+            | sudo tee /etc/apt/sources.list.d/vscode.list > /dev/null
+        sudo apt-get update -q
+        sudo apt-get install -y -q code
+    fi
+
+    if [[ "${fresh_install}" = true ]] || [[ -z "$(code --list-extensions)" ]]
+    then
+        echo "Installing VSCode extensions..."
+        download "https://raw.githubusercontent.com/manuelgustavo/vscode-extensions/main/vscode-extensions.sh" "${TMP_DIR}/vscode-extensions.sh"
+        sh "${TMP_DIR}/vscode-extensions.sh"
+        installed+="VSCode + extensions\n"
+    else
+        echo "Skipping VSCode -- already installed."
+        not_installed+="VSCode + extensions\n"
+    fi
 }
 
 main()
 {
-    sudo apt-get update -q 
+    sudo apt-get update -q
     sudo apt-get install -y -q git wget curl
 
     install_gnome_extensions
     install_brave
     set_dark_theme
     install_oh_my_zsh
+    install_powerlevel10k
+    install_fonts
     install_ghostty
     install_vscode
 
     echo .
     echo .
     echo .
-    echo "SCRIPT SUCCESS!"
+    if [[ -z "${failed}" ]]
+    then
+        echo "SCRIPT SUCCESS!"
+    else
+        echo "SCRIPT FINISHED, but some items were not installed."
+    fi
     echo .
     echo "-------------------- Summary --------------------"
     if [[ -n "${installed}" ]]
     then
-    {
         echo "Installed:"
-        printf "${installed}"
-    }
+        printf '%b' "${installed}"
     fi
     echo "-------------------------------------------------"
     if [[ -n "${not_installed}" ]]
     then
-    {
         echo "Skipped:"
-        printf "${not_installed}"
-    }
+        printf '%b' "${not_installed}"
     fi
     echo "-------------------------------------------------"
+    if [[ -n "${failed}" ]]
+    then
+        echo "Not installed:"
+        printf '%b' "${failed}"
+        echo "-------------------------------------------------"
+    fi
     echo .
     echo .
     echo "It's recommended to log-off and log-on again!"

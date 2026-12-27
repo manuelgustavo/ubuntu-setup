@@ -1,6 +1,7 @@
 # ubuntu-setup v1.1
 
-> Tested against Ubuntu 20.04, 22.04 Aand 24.04.
+> Written for Ubuntu 26.04. Previous versions were tested against 20.04, 22.04 and 24.04.
+> Ghostty is left out on releases that do not package it.
 
 The **bash** script `ubuntu.sh` is designed to offer minimal user interaction and install the following on Ubuntu.
 
@@ -28,25 +29,28 @@ Yaru-dark is set as default.
 
 > During installation, gnome extensions need user confirmation.
 
-### Tilix
+### Ghostty
 
-Install and configure Tilix as the default terminal.
+Install and configure Ghostty as the default terminal, with the **MesloLGS NF** font and a cursor trail shader.
 
-It will also configure the default font to Powerline's Android Sans Mono Dotted and specific coloring.
+An existing Ghostty configuration is kept.
 
-> **Crlt+`** is configured as the default shortcut to open a new "auto" tab.
+> The shader comes from [ghostty-cursor-trails](https://github.com/hced/ghostty-cursor-trails) (MIT license).
 
 ## Applications
 ### oh-my-zsh
 
-It will setup **zsh** and configure **oh-my-zsh** as the default shell with **Agnoster**  and the following plugins configured:
+It will setup **zsh** and configure **oh-my-zsh** as the default shell with the **Powerlevel10k** theme and the following plugins configured:
 
 - z
 - bundler
 - dotenv
 - zsh-autosuggestions
 - command-not-found
+- git-open
 - zsh-syntax-highlighting
+
+> An existing `~/.zshrc` is backed up before being replaced.
 
 ### VSCode (C++, bash)
 
