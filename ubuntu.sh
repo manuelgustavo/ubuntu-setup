@@ -30,7 +30,7 @@ set_dark_theme()
     if [[ "${release}" = "20.04" ]]
     then
         gsettings set org.gnome.desktop.interface gtk-theme 'Yaru-dark'
-    elif [[ "${release}" = "22.04" ]] || [[ "${release}" = "24.04" ]]
+    elif [[ "${release}" = "22.04" ]] || [[ "${release}" = "24.04" ]] || [[ "${release}" = "26.04" ]]
     then
         gsettings set org.gnome.desktop.interface gtk-theme Yaru-dark # Legacy apps, can specify an accent such as Yaru-olive-dark
         gsettings set org.gnome.desktop.interface color-scheme prefer-dark # new apps
@@ -48,7 +48,7 @@ install_oh_my_zsh()
     {
         echo "Installing oh-my-zsh"
         wget --no-cache -O "$HOME/.zshrc" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/.zshrc"
-        sudo apt-get install -y -q zsh fonts-powerline
+        sudo apt-get install -y -q zsh locales
         # chsh -s "$(which zsh)"
         #sudo apt-get install -y -q zsh-autosuggestions zsh-syntax-highlighting
         # install oh-my-zsh
@@ -61,6 +61,9 @@ install_oh_my_zsh()
         # Change the default shell
         sudo sed -i -E "s/($USER.*)(bash)/\1zsh/" /etc/passwd
         sudo update-passwd
+
+        wget --no-cache -O "$HOME/.extrc" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/extrc"
+
         installed+="oh-my-zsh\n"
     }
     else
@@ -237,6 +240,35 @@ install_tilix()
     fi
 }
 
+install_ghostty()
+{
+    local app_name="ghostty"
+    if command -v "$app_name" &> /dev/null; then
+        echo "Skipping Ghostty -- already installed."
+        not_installed+="Ghostty\n"
+    else
+        sudo apt-get -y -q install ghostty
+        gsettings set org.gnome.desktop.default-applications.terminal exec 'ghostty'
+        
+        mkdir -p ~/.local/share/fonts
+        base_url="https://raw.githubusercontent.com/romkatv/powerlevel10k-media/master"
+        fonts=(
+        "MesloLGS NF Regular.ttf"
+        "MesloLGS NF Bold.ttf"
+        "MesloLGS NF Italic.ttf"
+        "MesloLGS NF Bold Italic.ttf"
+        )
+
+        for font in "${fonts[@]}"; do
+            encoded="${font// /%20}"
+            curl -fSL "${base_url}/${encoded}" -o "${HOME}/.local/share/fonts/${font}"
+        done
+
+        fc-cache -f ~/.local/share/fonts
+        installed+="Ghostty\n"
+    fi
+}
+
 install_vscode()
 {
     local app_name="code"
@@ -263,16 +295,22 @@ install_vscode()
     fi
 }
 
+install_powerlevel10k()
+{
+    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$HOME/.oh-my-zsh/custom/themes/powerlevel10k"
+    wget --no-cache -O "$HOME/.p10k.zsh" "https://raw.githubusercontent.com/manuelgustavo/ubuntu-setup/main/p10k.zsh"
+}
+
 main()
 {
     sudo apt-get update -q 
-    sudo apt-get install -y -q git wget
+    sudo apt-get install -y -q git wget curl
 
     install_gnome_extensions
     install_brave
     set_dark_theme
     install_oh_my_zsh
-    install_tilix
+    install_ghostty
     install_vscode
 
     echo .

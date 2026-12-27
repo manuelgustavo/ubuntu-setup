@@ -1,0 +1,21 @@
+font-family = "MesloLGS Nerd Font"
+font-size = 11
+cursor-style = block
+cursor-style-blink = false
+
+# Cursor trail shader
+custom-shader = shaders2/wisp-cursor.glsl
+
+custom-shader-animation = always
+
+# Pure black background & crisp white text
+background = #000000
+foreground = #ffffff
+
+# Red cursor
+cursor-color = #004500
+cursor-text = #ffffff
+
+# White cursor with black text underneath
+# cursor-color = #ffffff
+# cursor-text = #000000

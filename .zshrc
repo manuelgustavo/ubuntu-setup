@@ -1,3 +1,8 @@
+export LANG=en_GB.UTF-8
+export LC_ALL=en_GB.UTF-8
+export CURRENT_DEFAULT_FG='green'
+
+
 export GPG_TTY=$(tty)
 # If you come from bash you might have to change your $PATH.
 # export PATH=$HOME/bin:/usr/local/bin:$PATH
@@ -9,7 +14,13 @@ export ZSH=$HOME/.oh-my-zsh
 # load a random theme each time oh-my-zsh is loaded, in which case,
 # to know which specific one was loaded, run: echo $RANDOM_THEME
 # See https://github.com/ohmyzsh/ohmyzsh/wiki/Themes
+
 ZSH_THEME="agnoster"
+
+if [[ -e $HOME/.p10k.zsh ]]
+then
+    ZSH_THEME="powerlevel10k/powerlevel10k"
+fi
 
 # Set list of themes to pick from when loading at random
 # Setting this variable when ZSH_THEME=random will cause zsh to load
@@ -73,6 +84,10 @@ ZSH_THEME="agnoster"
 # Add wisely, as too many plugins slow down shell startup.
 # plugins=(z git bundler dotenv zsh-autosuggestions autojump command-not-found zsh-syntax-highlighting)
 plugins=(z bundler dotenv zsh-autosuggestions command-not-found git-open zsh-syntax-highlighting)
+# zsh_reload
+
+# Disable prompt of forced rm -f *
+setopt rmstarsilent
 
 source $ZSH/oh-my-zsh.sh
 
@@ -101,3 +116,11 @@ source $ZSH/oh-my-zsh.sh
 # Example aliases
 # alias zshconfig="mate ~/.zshrc"
 # alias ohmyzsh="mate ~/.oh-my-zsh"
+
+# History problems when exiting containers.
+setopt HIST_FCNTL_LOCK
+unsetopt HIST_SAVE_BY_COPY
+
+source $HOME/.extrc
+
+[[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
