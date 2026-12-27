@@ -1,8 +1,11 @@
-#export USE_CCACHE=1
-#export CCACHE=ccache
-#export CCACHE_MAXSIZE=48G
-#export CCACHE_ABSSTDERR=true
-#export CCACHE_SLOPPINESS=file_macro,include_file_mtime,time_macros
-#export CCACHE_UMASK=002
-#export CMAKE_C_COMPILER_LAUNCHER=ccache
-#export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+if command -v ccache &> /dev/null
+then
+    export USE_CCACHE=1
+    export CCACHE=ccache
+    export CCACHE_MAXSIZE=48G
+    export CCACHE_ABSSTDERR=true
+    export CCACHE_SLOPPINESS=file_macro,include_file_mtime,time_macros
+    export CCACHE_UMASK=002
+    export CMAKE_C_COMPILER_LAUNCHER=ccache
+    export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
